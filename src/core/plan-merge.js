@@ -2,7 +2,7 @@
 // "수업 계획 설정" 창에서 고친 계획들을 적용할 때, 그동안 진도창에서 한 체크를 잃지 않도록 합칩니다.
 // 활동마다 붙은 꼬리표(_uid)로 체크를 따라가므로 순서를 바꾸거나 다른 차시로 옮겨도 체크가 따라갑니다.
 
-const { cloneData, attachUids, planById, MAX_PLANS, VIEW_ALL, DEFAULT_PLAN_NAME } = require('./data');
+const { cloneData, attachUids, planById, assignColors, MAX_PLANS, VIEW_ALL } = require('./data');
 
 // 계획들의 이름·차시·활동·순서만 뽑은 "모양"
 function plansShape(plans) {
@@ -53,7 +53,7 @@ function applyEditedPlans(data, editedPlans, reassign = {}) {
       lessonSel[key] = idx;
     }
   });
-  out.plans = plans;
+  out.plans = assignColors(plans);
   out.lesson = lessonSel;
   if (out.view_plan !== VIEW_ALL && !has(out.view_plan)) out.view_plan = VIEW_ALL;
   return out;
@@ -104,7 +104,9 @@ function cleanPlans(input) {
       return lesson && lesson._uid ? { name: lname, items, _uid: String(lesson._uid) } : { name: lname, items };
     });
     if (!lessons.length) lessons = [{ name: '1차시', items: [] }];
-    return { id, name: name.slice(0, 40), lessons };
+    const out = { id, name: name.slice(0, 40), lessons };
+    if (plan && plan.color) out.color = plan.color; // 맞지 않는 색은 assignColors가 다시 정함
+    return out;
   });
 }
 

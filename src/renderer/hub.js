@@ -3,6 +3,7 @@
 (async function () {
   const $ = (id) => document.getElementById(id);
   const api = window.jindo;
+  const { moveItem, moveClass } = window.reorder;
   const init = await api.invoke('settings:init');
   if (!init) return;
   const S = init.draft;          // { classes:[{src,name,custom_image,plan_id}], plans, reassign, scale, float, labels }
@@ -23,7 +24,9 @@
 
   // ── 공통 ──
   const multi = () => S.plans.length > 1;
-  const colorOf = (planId) => colors[Math.max(0, S.plans.findIndex((p) => p.id === planId)) % colors.length];
+  // 색은 학년이 가지고 다님 (순서를 바꿔도 그대로)
+  const colorOf = (planId) => (S.plans.find((p) => p.id === planId) || {}).color || colors[0];
+  const unusedColor = () => colors.find((c) => !S.plans.some((p) => p.color === c)) || colors[S.plans.length % colors.length];
   const planName = (planId) => (S.plans.find((p) => p.id === planId) || { name: '' }).name;
 
   let syncTimer = 0;
@@ -110,12 +113,29 @@
 
   function chipFor(cls, idx) {
     const th = el('span', { class: 'th' });
-    const chip = el('button', { class: 'chip', draggable: multi() ? 'true' : 'false', title: '눌러서 이름·그림 바꾸기' + (multi() ? ' · 끌어서 다른 학년으로' : '') }, th, document.createTextNode(cls.name || '이름 없음'));
+    const chip = el('button', { class: 'chip', draggable: 'true', 'data-ci': String(idx), title: '눌러서 이름·그림 바꾸기 · 끌어서 ' + (multi() ? '순서나 학년 바꾸기' : '순서 바꾸기') }, th, document.createTextNode(cls.name || '이름 없음'));
     thumb(cls.custom_image, th, 26);
     chip.addEventListener('click', () => editClass(idx));
     chip.addEventListener('dragstart', (e) => { draggingIdx = idx; chip.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(idx)); });
-    chip.addEventListener('dragend', () => { draggingIdx = -1; chip.classList.remove('dragging'); });
+    chip.addEventListener('dragend', () => { draggingIdx = -1; chip.classList.remove('dragging'); clearDropMarks(); });
     return chip;
+  }
+
+  function clearDropMarks() {
+    for (const n of document.querySelectorAll('.grade.drop')) n.classList.remove('drop');
+    for (const n of document.querySelectorAll('.chip.before, .chip.after')) n.classList.remove('before', 'after');
+  }
+
+  // 마우스 자리 → 이 학년에서 반을 끼워 넣을 곳. before: 그 앞에 놓을 반 번호 (맨 뒤면 null)
+  function chipTarget(box, x, y) {
+    const chips = [...box.querySelectorAll('.chip[data-ci]')];
+    for (const c of chips) {
+      const r = c.getBoundingClientRect();
+      // 윗줄을 지났거나, 같은 줄에서 왼쪽 절반이면 이 반 앞
+      if (y < r.top - 4 || (y <= r.bottom + 4 && x < r.left + r.width / 2)) return { before: Number(c.dataset.ci), mark: c, side: 'before' };
+    }
+    const last = chips[chips.length - 1];
+    return { before: null, mark: last || null, side: 'after' };
   }
 
   function addClassTo(planId) {
@@ -134,40 +154,51 @@
     sec.append(el('p', {
       class: 'lead',
       text: multi()
-        ? '학년마다 반이 나뉘어 있어요. 반을 끌어서 다른 학년으로 옮길 수 있어요. 반을 누르면 이름과 캐릭터 그림을 바꿔요.'
-        : '반을 누르면 이름과 캐릭터 그림을 바꿔요. 다른 학년도 가르치면 아래 "+ 학년 추가"를 눌러요.',
+        ? '반을 누르면 이름과 캐릭터 그림을 바꿔요. 반을 끌면 순서나 학년을, ⠿를 끌면 학년 순서를 바꿔요. 위젯에서는 진도율이 같은 반끼리 이 순서대로 왼쪽부터 서요.'
+        : '반을 누르면 이름과 캐릭터 그림을 바꾸고, 끌면 순서를 바꿔요. 위젯에서는 진도율이 같은 반끼리 이 순서대로 왼쪽부터 서요. 다른 학년도 가르치면 아래 "+ 학년 추가"를 눌러요.',
     }));
+    const grades = el('div', { class: 'grades', id: 'grades' });
     S.plans.forEach((p, pi) => {
       const list = S.classes.map((c, i) => [c, i]).filter(([c]) => c.plan_id === p.id);
       const box = el('div', { class: 'grade' });
       if (multi()) {
         box.append(el('div', { class: 'grade-head' },
-          el('span', { class: 'dot', style: `background:${colors[pi % colors.length]}` }),
+          handle('학년', (e) => startDrag(e, { type: 'grade', pi })),
+          el('span', { class: 'dot', style: `background:${colorOf(p.id)}` }),
           el('b', { text: p.name || '이름 없는 학년' }),
           el('span', { class: 'count', text: `반 ${list.length}개` }),
           el('button', { class: 'btn pill-btn', text: '이름 바꾸기', onclick: () => renameGrade(pi) }),
           el('button', { class: 'btn pill-btn', text: '학년 삭제', onclick: () => deleteGrade(pi) })));
-        box.addEventListener('dragover', (e) => { if (draggingIdx >= 0) { e.preventDefault(); box.classList.add('drop'); } });
-        box.addEventListener('dragleave', () => box.classList.remove('drop'));
-        box.addEventListener('drop', (e) => {
-          e.preventDefault();
-          box.classList.remove('drop');
-          const idx = draggingIdx;
-          if (idx < 0 || S.classes[idx].plan_id === p.id) return;
-          S.classes[idx].plan_id = p.id;
-          changed(true);
-          render();
-        });
       } else {
         box.append(el('div', { class: 'grade-head' }, el('b', { text: '수업하는 반' }), el('span', { class: 'count', text: `${S.classes.length}개 (최대 ${init.maxClasses}개)` })));
       }
+      box.addEventListener('dragover', (e) => {
+        if (draggingIdx < 0) return;
+        e.preventDefault();
+        clearDropMarks();
+        if (S.classes[draggingIdx].plan_id !== p.id) box.classList.add('drop');
+        const t = chipTarget(box, e.clientX, e.clientY);
+        if (t.mark) t.mark.classList.add(t.side);
+      });
+      box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) clearDropMarks(); });
+      box.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const idx = draggingIdx;
+        draggingIdx = -1;
+        clearDropMarks();
+        if (idx < 0 || !moveClass(S.classes, idx, p.id, chipTarget(box, e.clientX, e.clientY).before)) return;
+        changed(true);
+        render();
+      });
       const chips = el('div', { class: 'chips' });
       for (const [c, i] of list) chips.append(chipFor(c, i));
       chips.append(el('button', { class: 'chip add', text: '+ 반', title: multi() ? `${p.name}에 반 추가` : '반 추가', onclick: () => addClassTo(p.id) }));
       if (!list.length) chips.prepend(el('span', { class: 'lead', text: '아직 반이 없어요.' }));
       box.append(chips);
-      sec.append(box);
+      grades.append(box);
     });
+    grades.append(el('div', { class: 'drop-line', hidden: true }));
+    sec.append(grades);
     if (S.plans.length < init.maxPlans) {
       sec.append(el('button', { class: 'add-grade', text: '+ 학년 추가 (다른 학년도 가르쳐요)', onclick: addGrade }));
     }
@@ -272,6 +303,7 @@
     S.plans.push({
       id,
       name: name.value.trim() || nextGradeName(),
+      color: unusedColor(),
       lessons: from
         ? from.lessons.map((l) => ({ name: l.name, items: l.items.map((it) => ({ text: it.text })) }))
         : [{ name: '1차시', items: [] }],
@@ -303,7 +335,7 @@
       const tabs = el('div', { class: 'tabs', role: 'tablist' });
       S.plans.forEach((p, i) => {
         const b = el('button', { class: 'tab', role: 'tab', 'aria-selected': String(i === planTab) },
-          el('i', { style: `background:${colors[i % colors.length]}` }), el('span', { text: p.name }));
+          el('i', { style: `background:${colorOf(p.id)}` }), el('span', { text: p.name }));
         b.addEventListener('click', () => { planTab = i; render(); });
         tabs.append(b);
       });
@@ -351,7 +383,7 @@
       const add = el('button', { class: 'btn pill-btn add-item', text: '+ 활동', onclick: () => { lesson.items.push({ text: '' }); focusAfter = `item${li}_${lesson.items.length - 1}`; changed(true); render(); } });
       box.append(el('div', { class: 'lesson', 'data-li': String(li) }, head, items, add));
     });
-    box.append(el('div', { class: 'drop-line', id: 'dropLine', hidden: true }));
+    box.append(el('div', { class: 'drop-line', hidden: true }));
     sec.append(box);
     sec.append(el('button', { class: 'btn pill-btn add-lesson', text: '+ 차시 추가', onclick: () => { ls.push({ name: `${ls.length + 1}차시`, items: [] }); focusAfter = `lesson${ls.length - 1}`; changed(true); render(); } }));
     if (focusAfter) {
@@ -370,11 +402,11 @@
   function startDrag(e, src) {
     if (e.button !== 0) return;
     e.preventDefault();
-    const box = $('lessons');
-    const node = src.type === 'lesson' ? box.querySelector(`.lesson[data-li="${src.li}"]`) : box.querySelector(`.item[data-li="${src.li}"][data-ii="${src.ii}"]`);
+    const box = $(src.type === 'grade' ? 'grades' : 'lessons');
+    const node = src.type === 'grade' ? box.querySelectorAll('.grade')[src.pi] : src.type === 'lesson' ? box.querySelector(`.lesson[data-li="${src.li}"]`) : box.querySelector(`.item[data-li="${src.li}"][data-ii="${src.ii}"]`);
     node.classList.add('dragging');
     document.body.classList.add('is-dragging');
-    drag = { src, node, target: null, pointerId: e.pointerId, lastY: e.clientY };
+    drag = { src, node, box, target: null, pointerId: e.pointerId, lastY: e.clientY };
     const h = e.currentTarget;
     h.setPointerCapture(e.pointerId);
     const move = (ev) => { if (drag && ev.pointerId === drag.pointerId) { drag.lastY = ev.clientY; update(); autoScroll(); } };
@@ -391,12 +423,12 @@
   }
 
   function update() {
-    const box = $('lessons');
-    const line = $('dropLine');
-    const cards = [...box.querySelectorAll('.lesson')];
+    const { box } = drag;
+    const line = box.querySelector('.drop-line');
+    const cards = [...box.querySelectorAll(drag.src.type === 'grade' ? '.grade' : '.lesson')];
     const y = drag.lastY;
     let t;
-    if (drag.src.type === 'lesson') {
+    if (drag.src.type !== 'item') {
       let index = cards.length;
       for (let i = 0; i < cards.length; i++) { const r = cards[i].getBoundingClientRect(); if (y < r.top + r.height / 2) { index = i; break; } }
       const ref = cards[Math.min(index, cards.length - 1)].getBoundingClientRect();
@@ -436,9 +468,17 @@
     document.body.classList.remove('is-dragging');
     if (!d) return;
     d.node.classList.remove('dragging');
-    const line = $('dropLine');
+    const line = d.box.querySelector('.drop-line');
     if (line) line.hidden = true;
     if (!apply || !d.target) return;
+    if (d.src.type === 'grade') {
+      const viewing = S.plans[planTab];
+      if (!moveItem(S.plans, d.src.pi, d.target.index)) return;
+      planTab = Math.max(0, S.plans.indexOf(viewing)); // 수업 계획 탭은 보던 학년 그대로
+      changed(true);
+      render();
+      return;
+    }
     const ls = lessons();
     const { src, target } = d;
     if (src.type === 'lesson') {
@@ -520,6 +560,7 @@
           el('span', { class: 'when', text: e.savedText }),
           e.beforeRestore ? el('span', { class: 'tagx', text: '복원 직전' }) : null,
           e.beforeUpgrade ? el('span', { class: 'tagx', text: '형식 변환 직전' }) : null,
+          e.beforeClasses ? el('span', { class: 'tagx', text: '반·학년 바꾸기 직전' }) : null,
           el('div', { class: 'info', text: `${e.classes}개 반 · ${e.plans > 1 ? `학년 ${e.plans}개 · ` : ''}활동 ${e.activities}개 · 체크 ${e.checks}개` })));
       b.addEventListener('click', () => { picked = e.name; render(); });
       list.append(b);

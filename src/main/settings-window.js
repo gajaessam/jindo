@@ -11,7 +11,7 @@ const dialogs = require('./dialogs');
 const autostart = require('./autostart');
 const { cloneData, PLAN_COLORS, MAX_PLANS, MAX_CLASSES } = require('../core/data');
 const { planChangedSince } = require('../core/plan-merge');
-const { draftFromData, applySettingsDraft, settingsWarnings } = require('../core/settings-draft');
+const { draftFromData, applySettingsDraft, settingsWarnings, structureChanged } = require('../core/settings-draft');
 const { sniffImage, MAX_IMAGE_BYTES } = require('../core/image-info');
 
 const KEY = 'settings';
@@ -188,6 +188,23 @@ function createSettingsWindow(app) {
       });
       if (!ok || !draft) return false;
     }
+    // 반·학년 순서를 바꾸거나 옮기거나 지울 때는 바로 직전 상태(방금 한 체크까지)를 따로 보관
+    if (structureChanged(ctx.data, draft)) {
+      let kept = ctx.saver.flush();
+      if (kept) {
+        try {
+          ctx.store.keepBeforeClasses();
+        } catch {
+          kept = false;
+        }
+      }
+      if (!kept) {
+        const ok = await dialogs.confirm({
+          title: '설정 저장', message: '바꾸기 직전 상태를 백업하지 못했어요.\n백업 없이 저장할까요?', yes: '그래도 저장', danger: true, parent: win,
+        });
+        if (!ok || !draft) return false;
+      }
+    }
     const sameClasses = draft.classes.length === ctx.data.classes.length
       && draft.classes.every((d, i) => d.src === i && d.plan_id === ctx.data.classes[i].plan_id);
     const snapshot = cloneData(ctx.data);
@@ -231,7 +248,7 @@ function createSettingsWindow(app) {
 
   ipcMain.handle('settings:backups', (event) => (fromWin(event)
     ? ctx.store.listBackups().map((e) => ({
-      name: e.name, savedText: e.savedText, beforeRestore: e.beforeRestore, beforeUpgrade: e.beforeUpgrade,
+      name: e.name, savedText: e.savedText, beforeRestore: e.beforeRestore, beforeUpgrade: e.beforeUpgrade, beforeClasses: e.beforeClasses,
       classes: e.classes, plans: e.plans, activities: e.activities, checks: e.checks,
     }))
     : []));

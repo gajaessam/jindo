@@ -105,4 +105,15 @@ function settingsWarnings(data, draft) {
   return { removed, losing };
 }
 
-module.exports = { draftFromData, applySettingsDraft, settingsWarnings, nextClassName, clampScale };
+// 반·학년 구성이 바뀌는 저장인지 (순서 바꾸기, 학년 옮기기, 지우기). 맞으면 저장 직전 상태를 따로 백업합니다.
+// 새 반·새 학년을 맨 뒤에 더하기만 하는 것은 잃을 것이 없어 빼 둡니다.
+function structureChanged(data, draft) {
+  const kept = draft.classes.filter((d) => d.src !== null && d.src !== undefined);
+  if (kept.length !== data.classes.length) return true;
+  if (kept.some((d, i) => d.src !== i || d.plan_id !== data.classes[i].plan_id)) return true;
+  const known = new Set(data.plans.map((p) => p.id));
+  const ids = draft.plans.map((p) => p.id).filter((id) => known.has(id));
+  return ids.length !== data.plans.length || ids.some((id, i) => id !== data.plans[i].id);
+}
+
+module.exports = { draftFromData, applySettingsDraft, settingsWarnings, structureChanged, nextClassName, clampScale };

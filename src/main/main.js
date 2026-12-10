@@ -14,7 +14,7 @@ const { popupMenu, closeMenu } = require('./popup-menu');
 const { createProgressWindow } = require('./progress-window');
 const { createSettingsWindow } = require('./settings-window');
 const { Store, defaultDataDir } = require('../core/storage');
-const { completion, cloneData, planColor, VIEW_ALL } = require('../core/data');
+const { completion, cloneData, planColor, displayOrder, VIEW_ALL } = require('../core/data');
 const { undoPlan } = require('../core/actions');
 const { pickDisplay } = require('../core/display-pick');
 const { SaveScheduler } = require('../core/save-scheduler');
@@ -103,12 +103,12 @@ function currentHint(d) {
   const visible = (c) => d.plans.length < 2 || d.view_plan === VIEW_ALL || c.plan_id === d.view_plan;
   const hasImage = d.classes.some((c) => c.custom_image);
   if (!d.hint_start_seen && !hasImage) {
-    const idx = d.classes.findIndex((c) => visible(c) && !c.custom_image);
-    if (idx >= 0) return { kind: 'start', idx };
+    const idx = displayOrder(d).find((i) => visible(d.classes[i]) && !d.classes[i].custom_image);
+    if (idx !== undefined) return { kind: 'start', idx };
   }
   if (d.hint_start_seen && !d.hint_use_seen && hasImage) {
-    const idx = d.classes.findIndex((c) => visible(c) && c.custom_image);
-    if (idx >= 0) return { kind: 'use', idx };
+    const idx = displayOrder(d).find((i) => visible(d.classes[i]) && d.classes[i].custom_image);
+    if (idx !== undefined) return { kind: 'use', idx };
   }
   if (d.plans.length > 1 && !d.flag_hint_seen) return { kind: 'flag' };
   return null;
@@ -123,6 +123,7 @@ function trackViewModel() {
       imageKey: cls.custom_image || null,
       planId: cls.plan_id,
     })),
+    order: displayOrder(d), // 진도율이 같은 반끼리 왼쪽부터 서는 순서
     plans: d.plans.map((p) => ({ id: p.id, name: p.name, color: planColor(d, p.id) })),
     view: d.plans.length > 1 ? d.view_plan : VIEW_ALL,
     hint: currentHint(d),

@@ -13,6 +13,9 @@ const BEFORE_RESTORE_RE = /^before-restore-\d{8}-\d{6}(-\d+)?\.json$/;
 // 새 형식(학년 여러 개)으로 처음 저장하기 직전의 옛 형식 원본 (예전 시험판 이름 before-v1.1- 도 인정)
 const BEFORE_V11_RE = /^before-(upgrade|v1\.1)-\d{8}-\d{6}(-\d+)?\.json$/;
 
+// 설정에서 반·학년 순서를 바꾸거나 옮기거나 지워 저장하기 직전 상태
+const BEFORE_CLASSES_RE = /^before-classes-\d{8}-\d{6}(-\d+)?\.json$/;
+
 function pad(n) {
   return String(n).padStart(2, '0');
 }
@@ -251,6 +254,20 @@ class Store {
     return true;
   }
 
+  // 반·학년 구성을 바꾸기 직전 상태를 backups\before-classes-날짜시각.json 으로 보관 (최근 14개).
+  // 부르기 전에 지금 내용이 저장돼 있어야 합니다. 실패하면 예외.
+  keepBeforeClasses() {
+    fs.mkdirSync(this.backupDir, { recursive: true });
+    const keep = this.uniqueName(this.backupDir, `before-classes-${timeStamp(this.now())}`, '.json');
+    fs.copyFileSync(this.dataFile, keep, fs.constants.COPYFILE_EXCL);
+    try {
+      this.prune(BEFORE_CLASSES_RE);
+    } catch {
+      /* 오래된 것 정리는 실패해도 됨 */
+    }
+    return keep;
+  }
+
   // 백업 목록: 최근에 저장된 것부터, 깨진 파일은 건너뜀
   listBackups() {
     let names = [];
@@ -263,7 +280,8 @@ class Store {
     for (const name of names) {
       const beforeRestore = BEFORE_RESTORE_RE.test(name);
       const beforeUpgrade = BEFORE_V11_RE.test(name);
-      if (!beforeRestore && !beforeUpgrade && !DAILY_RE.test(name)) continue;
+      const beforeClasses = BEFORE_CLASSES_RE.test(name);
+      if (!beforeRestore && !beforeUpgrade && !beforeClasses && !DAILY_RE.test(name)) continue;
       const file = path.join(this.backupDir, name);
       try {
         const data = normalizeData(readJson(file));
@@ -275,10 +293,11 @@ class Store {
           name,
           beforeRestore,
           beforeUpgrade,
+          beforeClasses,
           savedAt,
           savedText,
           ...s,
-          label: `${savedText}   ${s.classes}개 반 · ${s.plans > 1 ? `학년 ${s.plans}개 · ` : ''}활동 ${s.activities}개 · 체크 ${s.checks}개${beforeRestore ? '  (복원 직전)' : ''}${beforeUpgrade ? '  (형식 변환 직전)' : ''}`,
+          label: `${savedText}   ${s.classes}개 반 · ${s.plans > 1 ? `학년 ${s.plans}개 · ` : ''}활동 ${s.activities}개 · 체크 ${s.checks}개${beforeRestore ? '  (복원 직전)' : ''}${beforeUpgrade ? '  (형식 변환 직전)' : ''}${beforeClasses ? '  (반·학년 바꾸기 직전)' : ''}`,
         });
       } catch {
         /* 깨진 백업은 목록에서 뺌 */

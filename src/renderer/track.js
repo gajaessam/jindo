@@ -253,7 +253,8 @@ function relayout(snap) {
   const flagX = W - 38;
   flag.style.left = `${flagX}px`;
   let maxW = 0;
-  const shown = chars.filter((ch) => ch.visible !== false);
+  // 진도율이 같으면 설정 창에 보이는 순서(학년 → 반)대로 왼쪽부터
+  const shown = state.order.map((i) => chars[i]).filter((ch) => ch && ch.visible !== false);
   for (const ch of shown) {
     ch.width = ch.root.offsetWidth;
     maxW = Math.max(maxW, ch.width);

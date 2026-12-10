@@ -3,7 +3,7 @@
 //
 // v1.1 저장 형식: 수업 계획을 여러 개 둘 수 있고, 반마다 따라갈 계획(plan_id)을 하나 고릅니다.
 //   { classes:[{name, image, custom_image, progress, memo, plan_id}],
-//     plans:[{id, name, lessons:[{name, items:[{text}]}]}],
+//     plans:[{id, name, color, lessons:[{name, items:[{text}]}]}],
 //     lesson:{"반번호": 차시번호}, view_plan:"all"|계획id, float_motion, character_scale, show_progress_labels }
 // 옛 형식(v0.2.x~v1.0.x의 plan 하나, 아주 옛날의 반별 lessons)도 읽어서 이 형식으로 바꿉니다.
 
@@ -57,9 +57,34 @@ function newPlanId(plans) {
   return `p${n}`;
 }
 
+// 학년(계획)마다 색을 정해 저장합니다. 순서를 바꿔도 색이 학년을 따라가게.
+// 이미 정해진 색은 그대로 두고, 없으면 예전처럼 순서대로(1번 살구, 2번 민트, …) 안 쓴 색을 줍니다.
+function assignColors(plans) {
+  const used = new Set();
+  for (const p of plans) {
+    if (PLAN_COLORS.includes(p.color) && !used.has(p.color)) used.add(p.color);
+    else delete p.color;
+  }
+  plans.forEach((p, i) => {
+    if (p.color) return;
+    const own = PLAN_COLORS[i % PLAN_COLORS.length];
+    p.color = used.has(own) ? PLAN_COLORS.find((c) => !used.has(c)) || own : own;
+    used.add(p.color);
+  });
+  return plans;
+}
+
 function planColor(data, planId) {
-  const idx = data.plans.findIndex((p) => p.id === planId);
-  return PLAN_COLORS[(idx < 0 ? 0 : idx) % PLAN_COLORS.length];
+  const idx = Math.max(0, data.plans.findIndex((p) => p.id === planId));
+  return data.plans[idx].color || PLAN_COLORS[idx % PLAN_COLORS.length];
+}
+
+// 설정 창에 보이는 순서(학년 순서 → 그 학년 안의 반 순서)대로 늘어놓은 반 번호.
+// 위젯에서 진도율이 같은 반끼리는 이 순서대로 왼쪽부터 섭니다.
+function displayOrder(data) {
+  const rank = new Map(data.plans.map((p, i) => [p.id, i]));
+  const of = (i) => rank.get(data.classes[i].plan_id) ?? 0;
+  return data.classes.map((_, i) => i).sort((a, b) => of(a) - of(b) || a - b);
 }
 
 function planById(data, planId) {
@@ -84,7 +109,7 @@ function freshData() {
   }
   return attachAllUids({
     classes,
-    plans: [plan],
+    plans: assignColors([plan]),
     lesson: {},
     view_plan: VIEW_ALL,
     float_motion: true, // 처음 설치하면 "살짝 둥둥"
@@ -192,6 +217,8 @@ function normalizeData(input) {
     return out;
   });
   if (!data.plans.length) data.plans = [{ id: 'p1', name: DEFAULT_PLAN_NAME, lessons: [{ name: '1차시', items: [] }] }];
+
+  assignColors(data.plans);
 
   data.classes.forEach((cls, idx) => {
     if (typeof cls.name !== 'string') cls.name = cls.name == null ? `${idx + 1}반` : String(cls.name);
@@ -316,6 +343,8 @@ module.exports = {
   planById,
   planOf,
   planColor,
+  assignColors,
+  displayOrder,
   emptyMarks,
   completion,
   lessonCompletion,
